@@ -44,6 +44,7 @@ async function runAcceptanceTests() {
     assert.strictEqual(healthRes.status, 200);
     assert.strictEqual(healthJson.ok, true);
     assert.strictEqual(healthJson.authConfigured, true);
+    assert.strictEqual(typeof healthJson.cronConfigured, 'boolean');
 
     assert.strictEqual(missingApiRes.status, 404);
     const missingApiJson: any = await missingApiRes.json();

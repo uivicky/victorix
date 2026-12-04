@@ -101,10 +101,13 @@ function csvCell(val: unknown): string {
 // ---------------------------------------------------------------------------
 app.get('/api/health', (_req: Request, res: Response) => {
   const cfg = getAuthConfig();
+  const rawCronSecret = process.env.CRON_SECRET?.trim() || '';
+  const cronConfigured = Boolean(rawCronSecret && rawCronSecret !== 'CHANGE_ME_CRON_SECRET');
   res.json({
     ok: true,
     service: 'victorix-api',
     authConfigured: cfg.configured,
+    cronConfigured,
     missingAuthEnv: cfg.missingKeys,
   });
 });
@@ -1139,15 +1142,36 @@ app.get('/api/applications/export/csv', requireAdminAuth, (_req: Request, res: R
 // 6. AUTOMATION SCHEDULER, FREE-TIER MONITOR, SETTINGS & BACKUP
 // ---------------------------------------------------------------------------
 app.post('/api/discovery/trigger', async (req: Request, res: Response) => {
-  const cronSecretHeader = typeof req.headers['x-cron-secret'] === 'string' ? req.headers['x-cron-secret'].trim() : '';
-  const expectedCronSecret = process.env.CRON_SECRET?.trim() || '';
+  const xCronSecret =
+    typeof req.headers['x-cron-secret'] === 'string' ? req.headers['x-cron-secret'].trim() : '';
+  const authHeader =
+    typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+  const bearerSecret = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+  const providedCronSecret = xCronSecret || bearerSecret;
+
+  const rawExpectedCron = process.env.CRON_SECRET?.trim() || '';
+  const expectedCronSecret =
+    rawExpectedCron && rawExpectedCron !== 'CHANGE_ME_CRON_SECRET' ? rawExpectedCron : '';
+
   const isCronAuthorized = Boolean(
-    expectedCronSecret && cronSecretHeader && timingSafeCompareStrings(cronSecretHeader, expectedCronSecret)
+    expectedCronSecret &&
+      providedCronSecret &&
+      timingSafeCompareStrings(providedCronSecret, expectedCronSecret)
   );
   const isSessionAuthorized = Boolean(getValidAdminSession(req));
 
   if (!isCronAuthorized && !isSessionAuthorized) {
-    res.status(401).json({ error: 'Unauthorized: Valid Admin session or configured CRON_SECRET required' });
+    if (providedCronSecret && !expectedCronSecret) {
+      res.status(503).json({
+        error: 'Server CRON_SECRET is not configured in deployment environment variables.',
+        code: 'CRON_SECRET_NOT_CONFIGURED',
+      });
+      return;
+    }
+    res.status(401).json({
+      error: 'Unauthorized: Valid Admin session or matching CRON_SECRET required',
+      code: providedCronSecret ? 'CRON_SECRET_MISMATCH' : 'UNAUTHORIZED',
+    });
     return;
   }
 
@@ -1158,12 +1182,26 @@ app.post('/api/discovery/trigger', async (req: Request, res: Response) => {
       : 'github_actions'
     : 'manual_run';
 
-  const mode = req.body?.mode || 'full';
+  const rawMode = req.body?.mode;
+  const mode: 'full' | 'business' | 'jobs' =
+    rawMode === 'business' || rawMode === 'jobs' ? rawMode : 'full';
+
   const result = await executeAutomationWorkflow({
     triggerType,
     mode,
     forceManual: !isCronAuthorized,
   });
+
+  if (result.run.status === 'failed') {
+    res.status(500).json({
+      success: false,
+      skipped: result.skipped,
+      reason: result.reason,
+      error: result.run.errorMessage || 'Automation execution failed',
+      run: result.run,
+    });
+    return;
+  }
 
   res.json({
     success: true,

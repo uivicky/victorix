@@ -28,46 +28,210 @@ jobs:
     steps:
       - name: Trigger VICTORIX Automation Runner
         env:
-          APP_URL: ${{ secrets.APP_URL }}
+          APP_URL_SECRET: ${{ secrets.APP_URL }}
+          APP_URL_VAR: ${{ vars.APP_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           DISCOVERY_MODE: ${{ github.event.inputs.mode || 'full' }}
         run: |
-          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
-            echo "ERROR: APP_URL and CRON_SECRET repository secrets must be configured."
+          set -uo pipefail
+
+          # 1. Resolve target deployment URL (supports secrets.APP_URL, vars.APP_URL, and safe default)
+          RAW_URL="${APP_URL_SECRET:-${APP_URL_VAR:-}}"
+          RAW_URL="$(printf '%s' "$RAW_URL" | tr -d '[:space:]')"
+          DEFAULT_APP_URL="https://victorixglobal.vercel.app"
+
+          if [ -z "$RAW_URL" ]; then
+            echo "INFO: APP_URL secret/variable is not set; using default production URL $DEFAULT_APP_URL."
+            BASE_URL="$DEFAULT_APP_URL"
+          else
+            case "$RAW_URL" in
+              http://*|https://*) BASE_URL="$RAW_URL" ;;
+              *) BASE_URL="https://$RAW_URL" ;;
+            esac
+          fi
+          BASE_URL="${BASE_URL%/}"
+
+          # Guard against stale victorix.in domain after migration to victorixglobal.vercel.app
+          if printf '%s' "$BASE_URL" | grep -qiE '^https?://(www\.)?victorix\.in(/|$)'; then
+            echo "::warning::APP_URL points to retired domain (victorix.in), which no longer resolves. Using $DEFAULT_APP_URL instead. Please update the APP_URL GitHub secret to $DEFAULT_APP_URL."
+            BASE_URL="$DEFAULT_APP_URL"
+          fi
+
+          # 2. Validate required CRON_SECRET
+          if [ -z "${CRON_SECRET:-}" ]; then
+            echo "::error::Missing CRON_SECRET repository secret. Add CRON_SECRET in GitHub (Settings -> Secrets and variables -> Actions) matching CRON_SECRET in Vercel."
+            {
+              echo "### VICTORIX Automation Failed"
+              echo "- **Cause:** Missing \`CRON_SECRET\` GitHub repository secret."
+              echo "- **Fix:** Add \`CRON_SECRET\` in GitHub Actions secrets and Vercel environment variables."
+            } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
 
-          TARGET_URL="${APP_URL%/}/api/discovery/trigger"
-          echo "Starting scheduled automation check (mode: $DISCOVERY_MODE)..."
+          # Validate DISCOVERY_MODE
+          case "$DISCOVERY_MODE" in
+            full|business|jobs) ;;
+            *)
+              echo "::warning::Invalid mode '$DISCOVERY_MODE'; falling back to 'full'."
+              DISCOVERY_MODE="full"
+              ;;
+          esac
 
-          HTTP_CODE=$(curl -sS -o response_body.json -w "%{http_code}" \
-            -X POST "$TARGET_URL" \
-            -H "Content-Type: application/json" \
-            -H "x-cron-secret: $CRON_SECRET" \
-            -H "x-scheduler-source: github_actions" \
-            -d "{\"mode\":\"$DISCOVERY_MODE\",\"triggerType\":\"github_actions\"}" \
-            --max-time 45)
+          TARGET_HOST="$(printf '%s' "$BASE_URL" | sed -E 's#^https?://([^/]+).*#\1#')"
+          echo "Target host: $TARGET_HOST | Mode: $DISCOVERY_MODE"
 
-          echo "HTTP Response Status: $HTTP_CODE"
-          # Only print sanitized execution summary to keep private business/job records out of logs
-          node -e "
-            const fs = require('fs');
+          # 3. Preflight /api/health check
+          HEALTH_CODE=$(curl -sS -o health_body.json -w "%{http_code}" \
+            --connect-timeout 10 --max-time 20 \
+            "$BASE_URL/api/health" 2>health_err.log)
+          HEALTH_CURL_RC=$?
+
+          if [ "$HEALTH_CURL_RC" -ne 0 ]; then
+            ERR_DETAIL="$(tr '\n' ' ' < health_err.log)"
+            echo "::error::Preflight health check failed for $BASE_URL/api/health (curl exit $HEALTH_CURL_RC): $ERR_DETAIL"
+            {
+              echo "### VICTORIX Automation Failed (Preflight)"
+              echo "- **Target:** \`$BASE_URL/api/health\`"
+              echo "- **Curl Exit Code:** \`$HEALTH_CURL_RC\`"
+              echo "- **Detail:** $ERR_DETAIL"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          echo "Preflight /api/health HTTP Status: $HEALTH_CODE"
+          if [ "$HEALTH_CODE" -ge 400 ]; then
+            echo "::error::Preflight /api/health returned HTTP $HEALTH_CODE."
+            head -c 500 health_body.json || true
+            echo ""
+            exit 1
+          fi
+
+          CRON_STATUS=$(node -e '
+            const fs = require("fs");
             try {
-              const data = JSON.parse(fs.readFileSync('response_body.json', 'utf8'));
-              console.log(JSON.stringify({
-                success: data.success,
-                status: data.run?.status || data.status,
-                businessAdded: data.run?.businessAdded ?? 0,
-                jobsAdded: data.run?.jobsAdded ?? 0,
-                skipped: data.skipped || false,
-                reason: data.reason || null
-              }));
-            } catch (e) {
-              console.log('Non-JSON response received');
+              const d = JSON.parse(fs.readFileSync("health_body.json", "utf8"));
+              if (d.cronConfigured === false) { process.stdout.write("MISSING_ON_SERVER"); }
+              else if (d.cronConfigured === true) { process.stdout.write("CONFIGURED"); }
+              else { process.stdout.write("UNKNOWN"); }
+            } catch {
+              process.stdout.write("INVALID_JSON");
             }
-          "
+          ')
 
-          if [ "$HTTP_CODE" -ge 400 ]; then
-            echo "Automation request failed with status $HTTP_CODE"
+          if [ "$CRON_STATUS" = "INVALID_JSON" ]; then
+            echo "::error::Preflight /api/health did not return valid JSON (possible routing/deployment issue)."
+            head -c 300 health_body.json || true
+            echo ""
+            exit 1
+          elif [ "$CRON_STATUS" = "MISSING_ON_SERVER" ]; then
+            echo "::error::Target deployment reports CRON_SECRET is not configured in Vercel Environment Variables. Add CRON_SECRET in Vercel and redeploy."
+            {
+              echo "### VICTORIX Automation Failed (Server Configuration)"
+              echo "- **Target:** \`$BASE_URL\`"
+              echo "- **Cause:** \`CRON_SECRET\` is missing or placeholder on the deployed Vercel server."
+            } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+
+          # 4. Trigger /api/discovery/trigger (retry once ONLY on transient transport/502/504 failure)
+          TARGET_URL="$BASE_URL/api/discovery/trigger"
+          MAX_ATTEMPTS=2
+          ATTEMPT=1
+          HTTP_CODE="000"
+          CURL_RC=0
+
+          while [ "$ATTEMPT" -le "$MAX_ATTEMPTS" ]; do
+            echo "Triggering automation (attempt $ATTEMPT/$MAX_ATTEMPTS, mode: $DISCOVERY_MODE)..."
+            HTTP_CODE=$(curl -sS -o response_body.json -w "%{http_code}" \
+              --connect-timeout 10 --max-time 50 \
+              -X POST "$TARGET_URL" \
+              -H "Content-Type: application/json" \
+              -H "x-cron-secret: $CRON_SECRET" \
+              -H "x-scheduler-source: github_actions" \
+              -d "{\"mode\":\"$DISCOVERY_MODE\",\"triggerType\":\"github_actions\"}" \
+              2>trigger_err.log)
+            CURL_RC=$?
+
+            echo "Attempt $ATTEMPT result: curl_exit=$CURL_RC, http_status=$HTTP_CODE"
+
+            # Never retry deterministic 2xx/4xx responses
+            if [ "$CURL_RC" -eq 0 ] && [ "$HTTP_CODE" -lt 500 ]; then
+              break
+            fi
+
+            # Check if 503 is permanent missing server env var
+            if [ "$HTTP_CODE" -eq 503 ] && grep -q "CRON_SECRET_NOT_CONFIGURED" response_body.json 2>/dev/null; then
+              break
+            fi
+
+            if [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]; then
+              echo "::warning::Transient failure (curl=$CURL_RC, http=$HTTP_CODE). Retrying in 3 seconds..."
+              sleep 3
+            fi
+            ATTEMPT=$((ATTEMPT + 1))
+          done
+
+          if [ "$CURL_RC" -ne 0 ]; then
+            ERR_DETAIL="$(tr '\n' ' ' < trigger_err.log)"
+            echo "::error::Request to /api/discovery/trigger failed (curl exit $CURL_RC): $ERR_DETAIL"
+            {
+              echo "### VICTORIX Automation Failed (Network/Timeout)"
+              echo "- **Target Host:** \`$TARGET_HOST\`"
+              echo "- **Curl Exit Code:** \`$CURL_RC\`"
+              echo "- **Detail:** $ERR_DETAIL"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          # 5. Parse and log sanitized execution telemetry (never expose private lead/job records)
+          PARSE_OUT=$(node -e '
+            const fs = require("fs");
+            const httpCode = Number(process.argv[1]);
+            let raw = "";
+            try { raw = fs.readFileSync("response_body.json", "utf8"); } catch {}
+            try {
+              const data = JSON.parse(raw);
+              const summary = {
+                httpStatus: httpCode,
+                success: Boolean(data.success),
+                status: data.run?.status || data.status || (httpCode >= 400 ? "http_error" : "unknown"),
+                durationMs: data.run?.durationMs ?? null,
+                businessEvaluated: data.run?.businessEvaluated ?? 0,
+                businessAdded: data.run?.businessAdded ?? 0,
+                jobsEvaluated: data.run?.jobsEvaluated ?? 0,
+                jobsAdded: data.run?.jobsAdded ?? 0,
+                duplicatesSkipped: data.run?.duplicatesSkipped ?? 0,
+                skipped: Boolean(data.skipped),
+                reason: data.reason || null,
+                errorCode: data.code || null,
+                error: data.error || data.run?.errorMessage || null
+              };
+              console.log(JSON.stringify(summary));
+              const failedRun = httpCode >= 400 || data.success === false || data.run?.status === "failed";
+              process.exit(failedRun ? 2 : 0);
+            } catch {
+              const snippet = raw.replace(/\s+/g, " ").slice(0, 300);
+              console.log(JSON.stringify({ httpStatus: httpCode, nonJsonSnippet: snippet }));
+              process.exit(2);
+            }
+          ' "$HTTP_CODE")
+          PARSE_RC=$?
+
+          echo "Execution Summary: $PARSE_OUT"
+
+          {
+            echo "### VICTORIX Scheduled Automation ($DISCOVERY_MODE)"
+            echo "- **Target Host:** \`$TARGET_HOST\`"
+            echo "- **HTTP Status:** \`$HTTP_CODE\`"
+            echo "- **Summary:** \`$PARSE_OUT\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$HTTP_CODE" -eq 401 ]; then
+            echo "::error::HTTP 401 Unauthorized: CRON_SECRET in GitHub Repository Secrets does not match CRON_SECRET in Vercel Environment Variables."
+            exit 1
+          elif [ "$HTTP_CODE" -ge 400 ] || [ "$PARSE_RC" -ne 0 ]; then
+            echo "::error::Automation run failed (HTTP $HTTP_CODE)."
+            exit 1
+          fi
+
+          echo "VICTORIX 15-minute automation run completed cleanly."

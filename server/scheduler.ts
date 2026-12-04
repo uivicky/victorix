@@ -121,10 +121,23 @@ export async function executeAutomationWorkflow(params: {
     steps.push(`Acquired run lock (${runId})`);
     steps.push(`Loaded settings (Priority: ${storage.state.userSettings.businessDiscoveryPriority})`);
 
-    // 4. Execute Business Client Discovery
-    if (mode === 'full' || mode === 'business') {
+    // 4 & 5. Execute Business Client Discovery & Global Remote Job Discovery concurrently when mode === 'full'
+    const runBusiness = mode === 'full' || mode === 'business';
+    const runJobs = mode === 'full' || mode === 'jobs';
+
+    if (runBusiness) {
       steps.push('Running Business Client Discovery (OpenStreetMap Overpass API)...');
-      const bizRes = await runBusinessClientDiscovery({ forceManual: params.forceManual });
+    }
+    if (runJobs) {
+      steps.push('Running Global Remote Job Discovery across permitted public APIs/RSS & Scam Engine...');
+    }
+
+    const [bizRes, jobRes] = await Promise.all([
+      runBusiness ? runBusinessClientDiscovery({ forceManual: params.forceManual }) : Promise.resolve(null),
+      runJobs ? runRemoteJobDiscovery({ forceManual: params.forceManual }) : Promise.resolve(null),
+    ]);
+
+    if (bizRes) {
       businessEvaluated = bizRes.evaluated;
       businessAdded = bizRes.added;
       duplicatesSkipped += bizRes.duplicatesSkipped;
@@ -141,10 +154,7 @@ export async function executeAutomationWorkflow(params: {
       }
     }
 
-    // 5. Execute Global Remote Job Discovery (checks per-source refresh intervals & rate limits)
-    if (mode === 'full' || mode === 'jobs') {
-      steps.push('Running Global Remote Job Discovery across permitted public APIs/RSS & Scam Engine...');
-      const jobRes = await runRemoteJobDiscovery({ forceManual: params.forceManual });
+    if (jobRes) {
       jobsEvaluated = jobRes.evaluated;
       jobsAdded = jobRes.added;
       duplicatesSkipped += jobRes.duplicatesSkipped;

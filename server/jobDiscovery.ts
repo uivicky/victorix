@@ -177,7 +177,7 @@ export function buildJobFingerprint(title: string, employer: string, _url?: stri
   return crypto.createHash('sha256').update(base).digest('hex').slice(0, 24);
 }
 
-async function politeFetch(url: string, accept = 'application/json', timeoutMs = 13000): Promise<Response> {
+async function politeFetch(url: string, accept = 'application/json', timeoutMs = 8500): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -1007,14 +1007,22 @@ export async function runRemoteJobDiscovery(options?: {
   const expiredUpdated = refreshExistingExpirations();
   const summaries: SourceRunSummary[] = [];
 
-  for (const src of jobSources) {
-    // Only bypass cooldown when user specifically clicks manual sync on a single source, OR forceManual
-    const forceThisSource = Boolean(options?.forceManual && (options?.sourceId || src.requestsToday < src.dailyLimit));
-    const summary = await syncSingleJobSource(src, {
-      forceManual: forceThisSource,
-      maxAddPerSource: options?.sourceId ? 25 : 15,
-    });
-    summaries.push(summary);
+  // Fetch and process enabled job feeds in bounded concurrent batches so scheduled serverless triggers complete well under timeout limits
+  const BATCH_SIZE = 4;
+  for (let i = 0; i < jobSources.length; i += BATCH_SIZE) {
+    const batch = jobSources.slice(i, i + BATCH_SIZE);
+    const batchResults = await Promise.all(
+      batch.map((src) => {
+        const forceThisSource = Boolean(
+          options?.forceManual && (options?.sourceId || src.requestsToday < src.dailyLimit)
+        );
+        return syncSingleJobSource(src, {
+          forceManual: forceThisSource,
+          maxAddPerSource: options?.sourceId ? 25 : 15,
+        });
+      })
+    );
+    summaries.push(...batchResults);
   }
 
   // Keep storage lean on free tier (retain up to 600 recent jobs + all saved/applied jobs)
