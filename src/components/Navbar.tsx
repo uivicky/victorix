@@ -7,7 +7,6 @@ import {
   ChevronDown,
   MessageCircle,
   ExternalLink,
-  ShieldCheck,
   Sparkles,
 } from 'lucide-react';
 
@@ -196,16 +195,6 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Right Action Buttons */}
         <div className="hidden lg:flex items-center gap-3">
-          {/* Admin link button with lock icon */}
-          <button
-            onClick={() => navigateTo('admin')}
-            title="Private Team Admin & AI Client Discovery"
-            className="flex items-center gap-1.5 text-xs text-gray-400 hover:text-[#B68AFF] px-2.5 py-1.5 rounded-lg border border-white/5 hover:border-[#8B45FF]/30 transition-all"
-          >
-            <ShieldCheck className="w-3.5 h-3.5 text-[#8B45FF]" />
-            <span>Admin</span>
-          </button>
-
           {/* WhatsApp Direct CTA */}
           <a
             href={BRAND_INFO.whatsappUrl}
@@ -304,13 +293,6 @@ export const Navbar: React.FC<NavbarProps> = ({
               className="text-left py-2.5 px-3 rounded-lg text-sm font-semibold text-white hover:bg-white/5"
             >
               Contact Us (WhatsApp)
-            </button>
-            <button
-              onClick={() => navigateTo('admin')}
-              className="text-left py-2.5 px-3 rounded-lg text-xs font-semibold text-gray-400 hover:text-[#B68AFF] flex items-center gap-2"
-            >
-              <ShieldCheck className="w-4 h-4 text-[#8B45FF]" />
-              <span>Admin & AI Client Finder</span>
             </button>
           </div>
 

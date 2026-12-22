@@ -1,7 +1,7 @@
 import React from 'react';
 import { Logo } from './Logo';
 import { SERVICES, BRAND_INFO, TEAM_MEMBERS } from '../data/agencyData';
-import { MessageCircle, ShieldCheck, ArrowUpRight, MapPin, CheckCircle2 } from 'lucide-react';
+import { MessageCircle, ArrowUpRight, MapPin, CheckCircle2 } from 'lucide-react';
 
 interface FooterProps {
   setActivePage: (page: string) => void;
@@ -200,15 +200,6 @@ export const Footer: React.FC<FooterProps> = ({ setActivePage, setActiveServiceS
                   className="hover:text-white transition-colors text-left"
                 >
                   Terms and Conditions
-                </button>
-              </li>
-              <li>
-                <button
-                  onClick={() => navigateTo('admin')}
-                  className="text-gray-500 hover:text-[#B68AFF] transition-colors text-left flex items-center gap-1"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>Team Portal (Admin)</span>
                 </button>
               </li>
             </ul>

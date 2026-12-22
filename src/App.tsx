@@ -15,7 +15,6 @@ import { BlogDetailPage } from './pages/BlogDetailPage';
 import { ContactPage } from './pages/ContactPage';
 import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
 import { TermsPage } from './pages/TermsPage';
-import { AdminDashboard } from './pages/AdminDashboard';
 import { MumbaiLocationPage } from './pages/MumbaiLocationPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
@@ -54,7 +53,7 @@ export default function App() {
       } else if (hash === 'mumbai' || hash === 'mumbai-location' || hash === 'website-developer-mumbai') {
         setActivePage('mumbai');
       } else if (
-        ['home', 'about', 'services', 'portfolio', 'pricing', 'blog', 'contact', 'admin', 'privacy-policy', 'terms'].includes(
+        ['home', 'about', 'services', 'portfolio', 'pricing', 'blog', 'contact', 'privacy-policy', 'terms'].includes(
           hash
         )
       ) {
@@ -213,8 +212,6 @@ export default function App() {
         {activePage === 'terms' && (
           <TermsPage onBack={() => handlePageChange('home')} />
         )}
-
-        {activePage === 'admin' && <AdminDashboard />}
 
         {activePage === 'not-found' && (
           <NotFoundPage onNavigate={handlePageChange} />
