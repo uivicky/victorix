@@ -36,7 +36,6 @@ const DB_FILE = process.env.VERCEL
 
 export interface QuotaCounters {
   date: string;
-  githubActionsRunsToday: number;
   workerRequestsToday: number;
   d1ReadsToday: number;
   d1WritesToday: number;
@@ -482,9 +481,6 @@ export function getDefaultSources(): SourceSyncState[] {
 
 function getDefaultSettings(): UserSettings {
   return {
-    activeScheduler:
-      (process.env.ACTIVE_SCHEDULER as UserSettings['activeScheduler']) || 'github_actions',
-    schedulerPaused: false,
     businessDiscoveryPriority: 'Priority 1: Mumbai',
     leadRetentionDays: 180,
     jobRetentionDays: 45,
@@ -563,7 +559,6 @@ function getInitialDb(): DbState {
     userSettings: getDefaultSettings(),
     quotas: {
       date: todayStr(),
-      githubActionsRunsToday: 0,
       workerRequestsToday: 0,
       d1ReadsToday: 0,
       d1WritesToday: 0,
@@ -837,7 +832,6 @@ export class StorageManager {
     if (targetState.quotas.date !== today) {
       targetState.quotas = {
         date: today,
-        githubActionsRunsToday: 0,
         workerRequestsToday: 0,
         d1ReadsToday: 0,
         d1WritesToday: 0,
@@ -932,22 +926,6 @@ export class StorageManager {
       (q.customAtsRequestsToday || 0);
 
     return [
-      {
-        id: 'github_actions',
-        serviceName: 'GitHub Actions Runner',
-        provider: 'GitHub Free Tier',
-        status:
-          this.state.userSettings.activeScheduler === 'github_actions'
-            ? 'Free and active'
-            : 'External setup required',
-        usedToday: q.githubActionsRunsToday,
-        dailyLimit: 96,
-        monthlyLimit: 2000,
-        unit: 'runs/day (2,000 mins/mo free)',
-        warningThresholdPct: 80,
-        fallbackBehavior: 'Use local manual Run Now or switch to Cloudflare Cron Triggers.',
-        setupGuide: 'Push repo to GitHub and configure APP_URL & CRON_SECRET repository secrets.',
-      },
       {
         id: 'cloudflare_d1',
         serviceName: 'Cloudflare D1 Database',

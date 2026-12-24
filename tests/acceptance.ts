@@ -44,7 +44,7 @@ async function runAcceptanceTests() {
     assert.strictEqual(healthRes.status, 200);
     assert.strictEqual(healthJson.ok, true);
     assert.strictEqual(healthJson.authConfigured, true);
-    assert.strictEqual(typeof healthJson.cronConfigured, 'boolean');
+    assert.strictEqual(healthJson.cronConfigured, undefined, 'cronConfigured must be removed from /api/health');
 
     assert.strictEqual(missingApiRes.status, 404);
     const missingApiJson: any = await missingApiRes.json();
@@ -377,23 +377,44 @@ async function runAcceptanceTests() {
     record('Global 7-Feed Job Discovery, KPIs, Filters & CSV', 'FAIL', err.message);
   }
 
-  // 7. Scheduler Trigger & Real Execution Logs
+  // 7. Verify 15-Minute Discovery Automation & Scheduler Permanently Removed
   try {
-    const triggerRes = await fetch(`${BASE}/api/discovery/trigger`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({ mode: 'jobs' }),
-    });
-    const triggerJson: any = await triggerRes.json();
-    assert.strictEqual(triggerRes.status, 200);
-    assert(triggerJson.run && Array.isArray(triggerJson.run.steps) && triggerJson.run.steps.length >= 4);
+    assert(
+      !fs.existsSync(path.join(process.cwd(), '.github/workflows/discovery-cron.yml')),
+      '.github/workflows/discovery-cron.yml must not exist'
+    );
+    assert(
+      !fs.existsSync(path.join(process.cwd(), 'worker/cron-worker.ts')),
+      'worker/cron-worker.ts must not exist'
+    );
+    assert(
+      !fs.existsSync(path.join(process.cwd(), 'server/scheduler.ts')),
+      'server/scheduler.ts must not exist'
+    );
+    const [triggerRes, toggleRes, logsRes] = await Promise.all([
+      fetch(`${BASE}/api/discovery/trigger`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ mode: 'jobs' }),
+      }),
+      fetch(`${BASE}/api/discovery/toggle`, {
+        method: 'POST',
+        headers: authHeaders,
+      }),
+      fetch(`${BASE}/api/discovery/logs`, {
+        headers: authHeaders,
+      }),
+    ]);
+    assert.strictEqual(triggerRes.status, 404, 'POST /api/discovery/trigger must return 404');
+    assert.strictEqual(toggleRes.status, 404, 'POST /api/discovery/toggle must return 404');
+    assert.strictEqual(logsRes.status, 404, 'GET /api/discovery/logs must return 404');
     record(
-      'Scheduler Run & Execution Logs',
+      '15-Minute Discovery Automation Removal',
       'PASS',
-      `Status: ${triggerJson.run.status}, Jobs: +${triggerJson.run.jobsAdded}/${triggerJson.run.jobsEvaluated}, Duration: ${triggerJson.run.durationMs}ms.`
+      'Confirmed workflow, worker, scheduler files deleted and trigger/toggle/logs routes return 404.'
     );
   } catch (err: any) {
-    record('Scheduler Run & Execution Logs', 'FAIL', err.message);
+    record('15-Minute Discovery Automation Removal', 'FAIL', err.message);
   }
 
   // 8. Static Website Factory (Zero Database Guarantee)

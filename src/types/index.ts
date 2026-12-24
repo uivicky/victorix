@@ -358,7 +358,7 @@ export interface ContactEnquiry {
 
 export interface AutomationRun {
   id: string;
-  triggerType: 'github_actions' | 'cloudflare_worker' | 'manual_run' | 'local_server';
+  triggerType: 'manual_run';
   status: 'running' | 'success' | 'partial' | 'failed' | 'skipped_locked';
   startedAt: string;
   finishedAt?: string;
@@ -439,8 +439,6 @@ export interface FreeTierServiceStatus {
 }
 
 export interface UserSettings {
-  activeScheduler: 'github_actions' | 'cloudflare_worker' | 'local_server';
-  schedulerPaused: boolean;
   businessDiscoveryPriority: 'Priority 1: Mumbai' | 'Priority 2: Maharashtra' | 'Priority 3: India';
   leadRetentionDays: number;
   jobRetentionDays: number;
